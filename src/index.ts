@@ -1,4 +1,3 @@
-import { version } from "../package.json";
 import { execSync } from "child_process";
 import { template, merge } from "lodash";
 import crypto from "crypto";
@@ -61,34 +60,22 @@ export function getGitInfo() {
     return null; // 非 git 环境（如 CI 或打包后）
   }
 }
-function reverseString(str: string) {
+export function reverseString(str: string) {
   return str.split("").reverse().join("");
 }
-/** 推荐如下使用
-// 打印版本信息 
-console.info(
-  `%c<%= name %> v<%= version %>-<%= commit %>-<%= tag %>-<%= build %>`,
-  "color: #fff; border-radius: 5px; padding: 10px 25px;background: linear-gradient(315deg, #1fd1f9 0%, #b621fe 74%)"
-);
-console.debug(
-  `%c<%= info %>`,
-  "color: #fff; border-radius: 5px; padding: 10px 25px;background: linear-gradient(315deg, #1fd1f9 0%, #b621fe 74%)"
-);
- */
-/** gitInfo解码测试
-(() => {
-  const commit = "c84359dc";
-  const text = "info";
-  console.log(JSON.parse(aesDecrypt(text, reverseString(commit))));
-})();
-// */
+
 export type Config = {
   tag: string | null;
   title: string | null;
+  version: string | null;
+  reg: RegExp;
+  secret: string | null | ((commit: string) => Promise<string> | string);
 };
 export const defaultConfig: Partial<Config> = {
   tag: null,
   title: null,
+  version: null,
+  reg: /global\.ts$/,
 };
 const release = function (config: Partial<Config>) {
   config = merge({}, defaultConfig, config);
@@ -98,16 +85,22 @@ const release = function (config: Partial<Config>) {
       .trim()
       .slice(0, 8);
     const tag = config.tag;
-    const gitInfo = aesEncrypt(
-      JSON.stringify(getGitInfo()),
-      reverseString(commit)
-    );
+    const secret = await (async () => {
+      if (typeof config.secret === "string") {
+        return config.secret;
+      } else if (typeof config.secret === "function") {
+        return await config.secret(commit);
+      } else {
+        return reverseString(commit);
+      }
+    })();
+    const gitInfo = aesEncrypt(JSON.stringify(getGitInfo()), secret);
     const buildTime = dayjs().format("YYYY-MM-DD HH:mm:ss");
     return {
       async transform(code: any, id: any) {
-        if (/\/src\/global\.ts$/.test(id)) {
+        if (config.reg.test(id)) {
           return template(code)({
-            version,
+            version: config.version,
             commit,
             name: config.title,
             tag,
